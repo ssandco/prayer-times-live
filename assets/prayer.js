@@ -1,4 +1,4 @@
-/* Prayer Times USA — ISNA calculation (Fajr 15 deg, Isha 15 deg)
+/* Prayer Times — ISNA calculation (Fajr 15 deg, Isha 15 deg)
    Standard NOAA solar-position method. No API, no key, works offline.
    Times are computed in each city's own timezone, so a visitor in India
    still sees New York times in New York local time. */
