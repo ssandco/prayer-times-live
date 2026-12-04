@@ -1,10 +1,33 @@
-/* Prayer Times — ISNA calculation (Fajr 15 deg, Isha 15 deg)
+/* Prayer Times — per-country calculation methods (ISNA default).
    Standard NOAA solar-position method. No API, no key, works offline.
    Times are computed in each city's own timezone, so a visitor in India
-   still sees New York times in New York local time. */
+   still sees New York times in New York local time.
+   computeDay(lat, lon, tz, y, m, d, method) accepts a method key
+   ("makkah", "karachi", ...) or a method object {fajr, isha} /
+   {fajr, ishaMin} / {fajr, isha, maghribAngle}. With no method passed it
+   defaults to ISNA (Fajr 15 deg, Isha 15 deg), so old pages that call
+   computeDay with 6 arguments keep the exact same times. */
 (function () {
   'use strict';
   var KAABA = { lat: 21.4225, lon: 39.8262 };
+  // Fajr/Isha angles per method (degrees below horizon). Makkah Isha is
+  // 90 minutes after Maghrib, not an angle. Tehran Maghrib is the sun
+  // 4.5 deg below the horizon, not sunset.
+  var METHODS = {
+    isna:    { fajr: 15,   isha: 15 },
+    mwl:     { fajr: 18,   isha: 17 },
+    egypt:   { fajr: 19.5, isha: 17.5 },
+    makkah:  { fajr: 18.5, ishaMin: 90 },
+    karachi: { fajr: 18,   isha: 18 },
+    tehran:  { fajr: 17.7, isha: 14, maghribAngle: 4.5 },
+    diyanet: { fajr: 18,   isha: 17 },
+    jakim:   { fajr: 20,   isha: 18 }
+  };
+  function resolveMethod(method) {
+    if (typeof method === 'string') return METHODS[method.toLowerCase()] || METHODS.isna;
+    if (method && typeof method === 'object' && typeof method.fajr === 'number') return method;
+    return METHODS.isna;
+  }
   function d2r(d) { return d * Math.PI / 180; }
   function r2d(r) { return r * 180 / Math.PI; }
 
@@ -50,32 +73,38 @@
   // were valid. One single fallback day keeps the times in order
   // (Fajr < Sunrise < Dhuhr < Asr < Maghrib < Isha). Only triggers above
   // ~60 deg latitude; normal cities never reach this code, so their times
-  // are unchanged.
+  // are unchanged. The fallback uses the method's own Fajr angle (and
+  // Tehran's Maghrib angle), so fallback days stay in order for every method.
   function asrAlt(lat, dc, factor) {
     return r2d(Math.atan(1 / (factor + Math.tan(Math.abs(d2r(lat) - dc)))));
   }
-  function allAngles(lat, dc) {
+  function allAngles(lat, dc, M) {
     var sun = hourAngleRaw(lat, dc, -0.833);
-    var fj = hourAngleRaw(lat, dc, -15);
+    var fj = hourAngleRaw(lat, dc, -M.fajr);
+    var ish = (M.isha != null) ? hourAngleRaw(lat, dc, -M.isha) : sun;
+    var mg = (M.maghribAngle != null) ? hourAngleRaw(lat, dc, -M.maghribAngle) : sun;
     var a1 = hourAngleRaw(lat, dc, asrAlt(lat, dc, 1));
     var a2 = hourAngleRaw(lat, dc, asrAlt(lat, dc, 2));
-    if (sun === null || fj === null || a1 === null || a2 === null) return null;
-    return { sun: sun, fajr: fj, asr1: a1, asr2: a2 };
+    if (sun === null || fj === null || ish === null || mg === null || a1 === null || a2 === null) return null;
+    return { sun: sun, fajr: fj, isha: ish, maghrib: mg, asr1: a1, asr2: a2 };
   }
-  function anglesSafe(lat, decl, y, m, d) {
-    var A = allAngles(lat, decl);
+  function anglesSafe(lat, decl, y, m, d, M) {
+    var A = allAngles(lat, decl, M);
     if (A) return A;
     var dt = new Date(Date.UTC(y, m - 1, d));
     for (var i = 1; i <= 180; i++) {
       dt.setUTCDate(dt.getUTCDate() - 1);
       var p = declEq(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
-      A = allAngles(lat, p.decl);
+      A = allAngles(lat, p.decl, M);
       if (A) return A;
     }
-    return { sun: 90, fajr: 90, asr1: 90, asr2: 90 }; // should never happen
+    return { sun: 90, fajr: 90, isha: 90, maghrib: 90, asr1: 90, asr2: 90 }; // should never happen
   }
   // Returns minutes from local midnight for each prayer, for one date.
-  function computeDay(lat, lon, tz, y, m, d) {
+  // method: a METHODS key string (e.g. "makkah") or a method object;
+  // omitted/null/unknown defaults to ISNA.
+  function computeDay(lat, lon, tz, y, m, d, method) {
+    var M = resolveMethod(method);
     var N = dayOfYear(y, m, d);
     var gamma = 2 * Math.PI / 365 * (N - 1); // noon approx; fine to <1 min
     var eqtime = 229.18 * (0.000075 + 0.001868 * Math.cos(gamma) - 0.032077 * Math.sin(gamma) - 0.014615 * Math.cos(2 * gamma) - 0.040849 * Math.sin(2 * gamma));
@@ -83,11 +112,12 @@
     var tzOff = tzOffsetMinutes(tz, new Date(Date.UTC(y, m - 1, d, 12, 0, 0)));
     var solarNoon = 720 - 4 * lon - eqtime + tzOff; // local minutes
     var dhuhr = solarNoon + 1; // 1 min after solar noon, common practice
-    var A = anglesSafe(lat, decl, y, m, d);
+    var A = anglesSafe(lat, decl, y, m, d, M);
     var sunrise = solarNoon - A.sun / 15 * 60;
     var sunset = solarNoon + A.sun / 15 * 60;
+    var maghrib = solarNoon + A.maghrib / 15 * 60; // = sunset, except Tehran (sun 4.5 deg below horizon)
     var fajr = solarNoon - A.fajr / 15 * 60;
-    var isha = solarNoon + A.fajr / 15 * 60;
+    var isha = (M.ishaMin != null) ? maghrib + M.ishaMin : solarNoon + A.isha / 15 * 60;
     var asrShafii = solarNoon + A.asr1 / 15 * 60;
     var asrHanafi = solarNoon + A.asr2 / 15 * 60;
     // Ordering guard: in deep polar night (a few far-north Alaska towns in
@@ -97,11 +127,11 @@
     // city the gaps are tens of minutes, so this never changes a real time.
     fajr = Math.min(fajr, sunrise - 1);
     dhuhr = Math.max(dhuhr, sunrise + 1);
-    asrShafii = Math.min(Math.max(asrShafii, dhuhr + 1), sunset - 2);
-    asrHanafi = Math.min(Math.max(asrHanafi, asrShafii + 1), sunset - 1);
-    sunset = Math.max(sunset, asrHanafi + 1);
-    isha = Math.max(isha, sunset + 1);
-    return { fajr: fajr, sunrise: sunrise, dhuhr: dhuhr, asrShafii: asrShafii, asrHanafi: asrHanafi, maghrib: sunset, isha: isha, tzOff: tzOff };
+    asrShafii = Math.min(Math.max(asrShafii, dhuhr + 1), maghrib - 2);
+    asrHanafi = Math.min(Math.max(asrHanafi, asrShafii + 1), maghrib - 1);
+    maghrib = Math.max(maghrib, asrHanafi + 1);
+    isha = Math.max(isha, maghrib + 1);
+    return { fajr: fajr, sunrise: sunrise, dhuhr: dhuhr, asrShafii: asrShafii, asrHanafi: asrHanafi, maghrib: maghrib, isha: isha, tzOff: tzOff };
   }
   function qibla(lat, lon) {
     var dLon = d2r(KAABA.lon - lon);
@@ -121,5 +151,5 @@
     try { return new Intl.DateTimeFormat('en-US-u-ca-islamic', { day: 'numeric', month: 'long', year: 'numeric' }).format(date); }
     catch (e) { return ''; }
   }
-  window.PrayerTimes = { computeDay: computeDay, qibla: qibla, fmt: fmt, hijri: hijri, cityDateParts: cityDateParts, tzOffsetMinutes: tzOffsetMinutes };
+  window.PrayerTimes = { computeDay: computeDay, qibla: qibla, fmt: fmt, hijri: hijri, cityDateParts: cityDateParts, tzOffsetMinutes: tzOffsetMinutes, METHODS: METHODS };
 })();
