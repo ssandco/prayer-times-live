@@ -109,7 +109,15 @@ var RAM = {"name": "Dearborn", "lat": 42.3223, "lon": -83.1763, "tz": "America/D
   } else {
     set('today-line', 'Ramadan 2027 ended on Monday, 8 March 2027. Eid al-Fitr was Tuesday, 9 March 2027.');
   }
-  // Full 29-day table, 8 February – 8 March 2027
+  // Full 29-day table, 8 February – 8 March 2027.
+  // NOTE: dates are formatted from the UTC date components, NOT via Intl
+  // with the city timezone. The table's dates are fixed Gregorian dates
+  // (8 Feb 2027 = day 1); formatting a UTC-midnight instant in a
+  // west-of-UTC timezone would show the previous day (e.g. Feb 7 in
+  // New York for a Feb 8 00:00 UTC instant) — that bug shipped in the
+  // first build (2026-12-08) and was caught by the live browser check.
+  var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var rows = '';
   for (var i = 0; i < 29; i++) {
     var dt = new Date(startUTC + i * dayMs);
@@ -117,7 +125,7 @@ var RAM = {"name": "Dearborn", "lat": 42.3223, "lon": -83.1763, "tz": "America/D
     var t = dayTimes(y, m, d);
     var fast = Math.round(t.maghrib - t.fajr);
     var flen = Math.floor(fast / 60) + 'h ' + (fast % 60) + 'm';
-    var dateStr = new Intl.DateTimeFormat('en-US', {timeZone: RAM.tz, weekday: 'short', month: 'short', day: 'numeric'}).format(dt);
+    var dateStr = WD[dt.getUTCDay()] + ', ' + MO[m - 1] + ' ' + d;
     var cls = (Date.UTC(y, m - 1, d) === todayUTC) ? ' class="today"' : '';
     rows += '<tr' + cls + '><td>' + (i + 1) + '</td><td>' + dateStr + '</td><td>' + (i + 1) + ' Ramadan 1448</td><td>' + PT.fmt(t.fajr) + '</td><td>' + PT.fmt(t.sunrise) + '</td><td>' + PT.fmt(t.dhuhr) + '</td><td>' + PT.fmt(t.asrShafii) + '</td><td>' + PT.fmt(t.asrHanafi) + '</td><td>' + PT.fmt(t.maghrib) + '</td><td>' + PT.fmt(t.isha) + '</td><td>' + flen + '</td></tr>';
   }
